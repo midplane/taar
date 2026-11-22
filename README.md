@@ -75,7 +75,7 @@ an add-on card for a family member is often the cleaner fix.
 
 On the phone, keys, tokens and recent codes are stored encrypted with an Android Keystore key and
 excluded from backups. Browser keys are non-extractable WebCrypto keys in IndexedDB. Found a security
-problem? See [`SECURITY.md`](SECURITY.md).
+problem? See [`SECURITY.md`](SECURITY.md). What the app collects is in [`PRIVACY.md`](PRIVACY.md).
 
 ## Run your own
 

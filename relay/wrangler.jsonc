@@ -17,7 +17,9 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Household", "Pairing"] }],
   "vars": {
     // How long the relay keeps a shared item, in milliseconds (15 minutes).
-    "ITEM_TTL_MS": "900000"
+    "ITEM_TTL_MS": "900000",
+    // How long the relay keeps to-do list ops for a device that hasn't fetched them (30 days).
+    "LIST_TTL_MS": "2592000000"
   },
   // Per-IP limits on the routes that need no device token (keyed by CF-Connecting-IP).
   "ratelimits": [

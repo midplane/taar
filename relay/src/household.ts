@@ -18,10 +18,15 @@ interface EntryBody {
   addedAt: number;
 }
 
+/** `code`: one-time codes, kept minutes. `list`: to-do list ops and snapshots, kept weeks. */
+export type ItemClass = "code" | "list";
+export const isItemClass = (c: unknown): c is ItemClass => c === "code" || c === "list";
+
 export interface Item {
   id: number;
   from: string;
   storedAt: number;
+  class: ItemClass;
   env: unknown;
 }
 
@@ -35,8 +40,11 @@ interface SocketState {
 }
 
 const MAX_DEVICES = 20;
-const MAX_ITEMS = 1000;
-const MAX_ENV_CHARS = 8192;
+const LIMITS: Record<ItemClass, { items: number; envChars: number }> = {
+  code: { items: 1000, envChars: 8192 },
+  list: { items: 5000, envChars: 65_536 },
+};
+const LIST_PAGE = 500;
 const PUB_RE = /^[A-Za-z0-9_-]{87}$/; // 65-byte uncompressed P-256 point
 const HASH_RE = /^[0-9a-f]{64}$/;
 
@@ -90,12 +98,24 @@ export class Household extends DurableObject<Env> {
         );
         CREATE INDEX IF NOT EXISTS items_to ON items (to_id, stored_at);
       `);
+      const cols = this.sql.exec<{ name: string }>("PRAGMA table_info(items)").toArray();
+      if (!cols.some((c) => c.name === "class")) {
+        this.sql.exec("ALTER TABLE items ADD COLUMN class TEXT NOT NULL DEFAULT 'code'");
+      }
     });
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
   }
 
   private get ttl(): number {
     return Number(this.env.ITEM_TTL_MS) || 15 * 60_000;
+  }
+
+  private get listTtl(): number {
+    return Number(this.env.LIST_TTL_MS) || 30 * 24 * 3600_000;
+  }
+
+  private ttlOf(cls: ItemClass): number {
+    return cls === "list" ? this.listTtl : this.ttl;
   }
 
   private caller(tokenHash: string): Caller | null {
@@ -181,7 +201,7 @@ export class Household extends DurableObject<Env> {
 
   // ---------- items ----------
 
-  async putItem(tokenHash: string, to: string, env: unknown): Promise<Result<{ id: number; storedAt: number }>> {
+  async putItem(tokenHash: string, to: string, env: unknown, cls: ItemClass = "code"): Promise<Result<{ id: number; storedAt: number }>> {
     const c = this.caller(tokenHash);
     if (!c) return fail(401, "unauthorized");
     if (!ID_RE.test(to)) return fail(400, "invalid recipient");
@@ -189,26 +209,27 @@ export class Household extends DurableObject<Env> {
     const exists = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM devices WHERE id = ?", to).one().n;
     if (exists === 0) return fail(404, "no such device");
     const envText = JSON.stringify(env);
-    if (!env || typeof env !== "object" || envText.length > MAX_ENV_CHARS) return fail(400, "invalid envelope");
-    const total = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM items").one().n;
-    if (total >= MAX_ITEMS) return fail(429, "too many items");
+    if (!env || typeof env !== "object" || envText.length > LIMITS[cls].envChars) return fail(400, "invalid envelope");
+    const total = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM items WHERE class = ?", cls).one().n;
+    if (total >= LIMITS[cls].items) return fail(429, "too many items");
 
     const storedAt = Date.now();
     const id = this.sql
       .exec<{ id: number }>(
-        "INSERT INTO items (to_id, from_id, stored_at, env) VALUES (?, ?, ?, ?) RETURNING id",
+        "INSERT INTO items (to_id, from_id, stored_at, class, env) VALUES (?, ?, ?, ?, ?) RETURNING id",
         to,
         c.id,
         storedAt,
+        cls,
         envText,
       )
       .one().id;
 
-    if ((await this.ctx.storage.getAlarm()) === null) {
-      await this.ctx.storage.setAlarm(storedAt + this.ttl);
-    }
+    const due = storedAt + this.ttlOf(cls);
+    const alarm = await this.ctx.storage.getAlarm();
+    if (alarm === null || alarm > due) await this.ctx.storage.setAlarm(due);
 
-    const item: Item = { id, from: c.id, storedAt, env };
+    const item: Item = { id, from: c.id, storedAt, class: cls, env };
     for (const ws of this.ctx.getWebSockets()) {
       const st = ws.deserializeAttachment() as SocketState | null;
       if (st?.deviceId === to) this.safeSend(ws, { type: "item", item });
@@ -222,23 +243,53 @@ export class Household extends DurableObject<Env> {
     return ok({ items: this.inbox(c.id, since), ttlMs: this.ttl, now: Date.now() });
   }
 
+  /** List ops for the caller with an id above `after`, oldest first, a page at a time. */
+  async listItems(tokenHash: string, after: number): Promise<Result<{ items: Item[]; more: boolean; ttlMs: number; now: number }>> {
+    const c = this.caller(tokenHash);
+    if (!c) return fail(401, "unauthorized");
+    const rows = this.sql
+      .exec<{ id: number; from_id: string; stored_at: number; env: string }>(
+        "SELECT id, from_id, stored_at, env FROM items WHERE to_id = ? AND class = 'list' AND id > ? AND stored_at >= ? ORDER BY id LIMIT ?",
+        c.id,
+        Number.isSafeInteger(after) ? after : 0,
+        Date.now() - this.listTtl,
+        LIST_PAGE + 1,
+      )
+      .toArray();
+    const items = rows.slice(0, LIST_PAGE).map((r): Item => ({ id: r.id, from: r.from_id, storedAt: r.stored_at, class: "list", env: JSON.parse(r.env) }));
+    return ok({ items, more: rows.length > LIST_PAGE, ttlMs: this.listTtl, now: Date.now() });
+  }
+
+  /** The caller has applied its list ops up to `upTo`; the relay can drop them early. */
+  async ackList(tokenHash: string, upTo: number): Promise<Result<undefined>> {
+    const c = this.caller(tokenHash);
+    if (!c) return fail(401, "unauthorized");
+    if (!Number.isSafeInteger(upTo) || upTo < 0) return fail(400, "invalid upTo");
+    this.sql.exec("DELETE FROM items WHERE to_id = ? AND class = 'list' AND id <= ?", c.id, upTo);
+    return ok(undefined);
+  }
+
   private inbox(deviceId: string, since: number): Item[] {
     const floor = Math.max(Number.isFinite(since) ? since : 0, Date.now() - this.ttl);
     return this.sql
       .exec<{ id: number; from_id: string; stored_at: number; env: string }>(
-        "SELECT id, from_id, stored_at, env FROM items WHERE to_id = ? AND stored_at >= ? ORDER BY id LIMIT 200",
+        "SELECT id, from_id, stored_at, env FROM items WHERE to_id = ? AND class = 'code' AND stored_at >= ? ORDER BY id LIMIT 200",
         deviceId,
         floor,
       )
       .toArray()
-      .map((r) => ({ id: r.id, from: r.from_id, storedAt: r.stored_at, env: JSON.parse(r.env) }));
+      .map((r) => ({ id: r.id, from: r.from_id, storedAt: r.stored_at, class: "code", env: JSON.parse(r.env) }));
   }
 
   async alarm(): Promise<void> {
-    const cutoff = Date.now() - this.ttl;
-    this.sql.exec("DELETE FROM items WHERE stored_at <= ?", cutoff);
-    const next = this.sql.exec<{ t: number | null }>("SELECT MIN(stored_at) AS t FROM items").one().t;
-    if (next !== null) await this.ctx.storage.setAlarm(next + this.ttl);
+    const now = Date.now();
+    let next = Infinity;
+    for (const cls of ["code", "list"] as const) {
+      this.sql.exec("DELETE FROM items WHERE class = ? AND stored_at <= ?", cls, now - this.ttlOf(cls));
+      const t = this.sql.exec<{ t: number | null }>("SELECT MIN(stored_at) AS t FROM items WHERE class = ?", cls).one().t;
+      if (t !== null) next = Math.min(next, t + this.ttlOf(cls));
+    }
+    if (next !== Infinity) await this.ctx.storage.setAlarm(next);
   }
 
   // ---------- live inbox (WebSocket hibernation) ----------

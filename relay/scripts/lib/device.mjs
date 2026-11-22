@@ -1,6 +1,7 @@
 // A simulated Taar device (phone or laptop) for Node. Mirrors what the Android
 // app and the laptop page do, so the relay can be tested end to end. See PROTOCOL.md.
 import * as C from "../../public/js/crypto.js";
+import { TodoList, opPayloads, syncPayload } from "../../public/js/list.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -17,11 +18,15 @@ export class Device {
 
   async toJSON() {
     const { relay, name, kind, hid, id, token, founderSigPub, householdKey } = this;
-    return { relay, name, kind, hid, id, token, founderSigPub, householdKey, keys: await C.exportKeysJwk(this.keys) };
+    const todo = this._todo?.toJSON();
+    return { relay, name, kind, hid, id, token, founderSigPub, householdKey, todo, keys: await C.exportKeysJwk(this.keys) };
   }
 
   static async fromJSON(j) {
-    return new Device({ ...j, keys: await C.importKeysJwk(j.keys) });
+    const { todo, ...rest } = j;
+    const d = new Device({ ...rest, keys: await C.importKeysJwk(j.keys) });
+    if (todo) d.todo = TodoList.fromJSON(d.id, todo);
+    return d;
   }
 
   get paired() {
@@ -183,7 +188,7 @@ export class Device {
   // ---------- items ----------
 
   /** Encrypt `payload` for device `to` (a verified roster body) and upload it. */
-  async send(to, payload) {
+  async send(to, payload, cls = "code") {
     const { env } = await C.seal({
       recipientEncPub: await C.importEncPub(to.encPub),
       signerSigPriv: this.keys.sig.privateKey,
@@ -191,7 +196,7 @@ export class Device {
       aad: C.itemAad(this.hid, this.id, to.id),
       payload,
     });
-    const r = await this.api("POST", this.hpath("items"), { to: to.id, env });
+    const r = await this.api("POST", this.hpath("items"), { to: to.id, env, class: cls });
     if (r.status !== 201) throw new Error(`send failed: ${r.status} ${JSON.stringify(r.data)}`);
     return r.data;
   }
@@ -203,7 +208,7 @@ export class Device {
     const aad = C.itemAad(this.hid, item.from, this.id);
     if (!(await C.verifyEnvelope(item.env, aad, await C.importSigPub(from.sigPub)))) throw new Error("bad signature");
     const { payload } = await C.openEnvelope(item.env, aad, this.keys.enc.privateKey, C.INFO.item);
-    return { id: item.id, from: from.name, storedAt: item.storedAt, payload };
+    return { id: item.id, from: from.name, fromId: item.from, storedAt: item.storedAt, payload };
   }
 
   async inbox(since = 0) {
@@ -211,6 +216,54 @@ export class Device {
     if (r.status !== 200) throw new Error(`inbox failed: ${r.status}`);
     const roster = await this.roster();
     return Promise.all(r.data.items.map((it) => this.openItem(it, roster)));
+  }
+
+  // ---------- to-do list ----------
+
+  get todo() {
+    this._todo ??= new TodoList(this.id);
+    return this._todo;
+  }
+
+  set todo(list) {
+    this._todo = list;
+  }
+
+  /** Sends list payloads to every other device in the household. */
+  async sendList(payloads, only) {
+    const others = [...(await this.roster()).values()].filter((d) => d.id !== this.id && (!only || d.id === only));
+    for (const p of payloads) for (const d of others) await this.send(d, p, "list");
+  }
+
+  /** Sends the records an edit returned. */
+  pushList(records) {
+    return this.sendList(opPayloads(records));
+  }
+
+  requestListSync() {
+    return this.sendList([syncPayload()]);
+  }
+
+  /** Fetches queued list items, merges them, answers sync requests, then acks. Returns how many arrived. */
+  async pullList() {
+    const roster = await this.roster();
+    let after = 0;
+    let n = 0;
+    for (;;) {
+      const r = await this.api("GET", `${this.hpath("items")}?class=list&after=${after}`);
+      if (r.status !== 200) throw new Error(`list fetch failed: ${r.status}`);
+      for (const it of r.data.items) {
+        const { payload, fromId } = await this.openItem(it, roster);
+        if (payload.kind === "todo-op") this.todo.apply(payload.items, fromId);
+        else if (payload.kind === "todo-snapshot") this.todo.apply(payload.items);
+        else if (payload.kind === "todo-sync") await this.sendList(this.todo.snapshots(), fromId);
+        after = it.id;
+        n++;
+      }
+      if (!r.data.more) break;
+    }
+    if (after) await this.api("POST", this.hpath("ack"), { upTo: after });
+    return n;
   }
 
   /** Live inbox. onEvent receives {type:'item', item} (decrypted), {type:'ready'}, {type:'close', code}. */

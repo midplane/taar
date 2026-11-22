@@ -1,5 +1,6 @@
 import { Household } from "./household";
 import { Pairing } from "./pairing";
+import { isItemClass } from "./household";
 import { bearerHash, error, HttpError, ID_RE, json, readJson, respond } from "./util";
 
 export { Household, Pairing };
@@ -85,11 +86,20 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       if (!sub || !ID_RE.test(sub)) return error(400, "invalid device id");
       return respond(await household.removeDevice(tokenHash, sub));
     case "POST items": {
-      const body = await readJson<{ to: string; env: unknown }>(req, 10_240);
-      return respond(await household.putItem(tokenHash, String(body.to), body.env), 201);
+      const body = await readJson<{ to: string; env: unknown; class?: unknown }>(req, 70_000);
+      const cls = body.class ?? "code";
+      if (!isItemClass(cls)) return error(400, "invalid class");
+      return respond(await household.putItem(tokenHash, String(body.to), body.env, cls), 201);
     }
     case "GET items":
+      if (url.searchParams.get("class") === "list") {
+        return respond(await household.listItems(tokenHash, Number(url.searchParams.get("after") ?? 0)));
+      }
       return respond(await household.items(tokenHash, Number(url.searchParams.get("since") ?? 0)));
+    case "POST ack": {
+      const body = await readJson<{ upTo?: unknown }>(req, 256);
+      return respond(await household.ackList(tokenHash, Number(body?.upTo)));
+    }
     default:
       return error(404, "not found");
   }

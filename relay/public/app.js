@@ -1,6 +1,7 @@
-// Taar laptop page: pairs by QR, then shows OTPs shared to this browser, live.
+// Taar laptop page: pairs by QR, then shows OTPs shared to this browser, live, and the household to-do list.
 // Keys are generated here and stored as non-extractable CryptoKeys in IndexedDB.
 import * as C from "./js/crypto.js";
+import { createTodo } from "./todo.js";
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -85,6 +86,18 @@ let generation = 0; // bumps on every view change; stale loops exit
 const items = new Map(); // id → { id, from, storedAt, payload, el }
 let ws = null;
 let unread = 0;
+
+const todo = createTodo({ api, store, ctx: () => (cfg && keys ? { cfg, keys, roster } : null), loadRoster: () => loadRoster() });
+
+function showTab(name) {
+  for (const t of ["codes", "todo"]) {
+    $(`tab-${t}`).setAttribute("aria-selected", String(t === name));
+    $(`panel-${t}`).hidden = t !== name;
+  }
+  prefs.set("tab", name);
+}
+$("tab-codes").addEventListener("click", () => showTab("codes"));
+$("tab-todo").addEventListener("click", () => showTab("todo"));
 
 function show(view) {
   generation++;
@@ -213,9 +226,11 @@ async function startLive() {
   $("whoami").textContent = `This browser is paired as “${cfg.name}”.`;
   setNotifyButton();
   renderEmpty();
+  showTab(prefs.get("tab") === "todo" ? "todo" : "codes");
   try {
     await loadRoster();
   } catch {}
+  await todo.load(cfg.id);
   connect();
 }
 
@@ -260,6 +275,9 @@ function connect(attempt = 0) {
       $("ttl-label").textContent = fmtDuration(ttlMs);
       setStatus("live");
       for (const it of msg.items) await addItem(it, { quiet: true });
+      todo.pull();
+    } else if (msg.type === "item" && msg.item.class === "list") {
+      await todo.onLive(msg.item);
     } else if (msg.type === "item") {
       await addItem(msg.item, { quiet: false });
     } else if (msg.type === "roster") {
@@ -502,6 +520,7 @@ async function wipe() {
   roster = new Map();
   for (const it of items.values()) it.el.remove();
   items.clear();
+  todo.reset();
   await store.clear();
 }
 

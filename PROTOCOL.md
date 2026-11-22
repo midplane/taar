@@ -83,6 +83,46 @@ that paired it. A device trusts an entry only if it chains back to `founderSigPu
 Receivers render `body` as plain text only (SMS content is attacker-controlled).
 OTP detection rules: `relay/scripts/lib/otp.mjs`, test cases in `fixtures/otp-sms.json`.
 
+## To-do list
+
+The household shares one to-do list. Each device keeps the whole list and merges changes; the relay
+only queues encrypted list items (class `list`, kept 30 days). Reference: `relay/public/js/list.js`,
+merge cases in `fixtures/todo-merge.json` (both implementations must pass them).
+
+**Record.** A stamp is `[value, clock, deviceId]`.
+
+```json
+{ "id": "<22-char id>", "created": 1795000000000,
+  "text": ["Milk", 1795000000000, "<deviceId>"], "done": [false, 1795000000000, "<deviceId>"],
+  "deleted": [true, 1795000009000, "<deviceId>"] }
+```
+
+`text` is 1 to 500 UTF-16 code units, plain text only. `done` is a boolean, and `deleted`, if present, is `true`.
+Clocks are non-negative safe integers. At least one of the three fields must be present.
+
+**Merge.** For each field, keep the stamp with the higher `clock`. If the clocks are equal, keep the one
+with the greater `deviceId`, compared by code unit. `created` is the lowest value seen. **Delete wins:**
+once a record has `deleted`, its `text` and `done` are dropped, and later edits are ignored. Merging
+gives the same result in any order, and merging the same thing twice changes nothing.
+
+**Clock.** Hybrid logical clock: `clock = max(nowMs, highestClockSeen + 1)`, where `highestClockSeen`
+covers every stamp merged so far.
+
+**Payloads**, sealed and signed like any item (`taar/item/v1`), posted with `"class": "list"`:
+
+| Kind | Body | Receiver |
+| --- | --- | --- |
+| `todo-op` | `{ v: 1, kind, items: [record…] }`, up to 100 records | Merges them. Every stamp's device must be the sender, or the record is dropped. |
+| `todo-snapshot` | `{ v: 1, kind, items: [record…] }`, at most about 40,000 characters of records | Merges them. Stamps may name any device. |
+| `todo-sync` | `{ v: 1, kind }` | Replies to the sender with its whole list as one or more snapshots. |
+
+A device sends `todo-sync` to all other devices when it has no list yet (just paired), or when its last
+successful list fetch was more than 29 days ago. Devices forget tombstones 60 days after the delete,
+and leave them out of snapshots.
+
+Displayed: records with `text` and no `deleted`, open ones first, then done, each group newest
+`created` first.
+
 ## Relay API
 
 All household calls except `init` and `ws` need `Authorization: Bearer <token>`, and so does writing a
@@ -97,17 +137,20 @@ and the static page are open to anyone.
 | `GET /api/h/<hid>/roster` | any device | `{ entries }` |
 | `POST /api/h/<hid>/devices` | phones | `{ entry, tokenHash }` → 201 |
 | `DELETE /api/h/<hid>/devices/<id>` | phones, or a device removing itself | 204 |
-| `POST /api/h/<hid>/items` | any device | `{ to, env }` → `{ id, storedAt }` |
-| `GET /api/h/<hid>/items?since=<ms>` | any device | `{ items: [{ id, from, storedAt, env }], ttlMs, now }` — own inbox only |
+| `POST /api/h/<hid>/items` | any device | `{ to, env, class? }` → `{ id, storedAt }`; `class` is `code` (default) or `list` |
+| `GET /api/h/<hid>/items?since=<ms>` | any device | `{ items: [{ id, from, storedAt, class, env }], ttlMs, now }`: own `code` items only |
+| `GET /api/h/<hid>/items?class=list&after=<id>` | any device | `{ items, more, ttlMs, now }`: own `list` items with a higher id, oldest first, 500 a page |
+| `POST /api/h/<hid>/ack` | any device | `{ upTo }` → 204; deletes the caller's `list` items up to that id |
 | `GET /api/h/<hid>/ws` | any device | WebSocket, see below |
 | `PUT /api/pair/<pid>` | scanning phone (Bearer) | `{ hid, env }` → 201; 401/403 unless a phone of `hid`; 409 if already used |
 | `GET /api/pair/<pid>` | joining device | 200 bundle (one-time) or 204 |
 
 **WebSocket:** first message `{"type":"auth","token":"…","since":0}`. Server replies
-`{"type":"ready","deviceId","ttlMs","now","items":[…]}`, then pushes `{"type":"item","item"}` and
+`{"type":"ready","deviceId","ttlMs","now","items":[…]}` (`code` items only), then pushes `{"type":"item","item"}` (either class) and
 `{"type":"roster"}`. `{"type":"ping"}` → `{"type":"pong"}`. Close code **4001** = unauthorized or
 the device was removed.
 
-Items expire `ITEM_TTL_MS` after upload (15 minutes by default). Limits: 20 devices and 1,000 live
-items per household; 8 KB per envelope. The routes that need no device token are rate-limited per IP:
+`code` items expire `ITEM_TTL_MS` after upload (15 minutes by default), `list` items `LIST_TTL_MS` after
+upload (30 days) unless acked sooner. Limits per household: 20 devices; 1,000 live `code` items of up to 8 KB
+each; 5,000 queued `list` items of up to 64 KB each. The routes that need no device token are rate-limited per IP:
 `init` 10 per minute, `/api/pair/*` 100 per 10 seconds; over the limit they return **429**.

@@ -59,13 +59,49 @@
 
     <section id="view-live" hidden>
       <p class="whoami muted small" id="whoami"></p>
-      <ul class="items" id="items" aria-live="polite"></ul>
-      <div class="empty" id="empty">
-        <p><strong>No OTPs right now.</strong></p>
-        <p class="muted">New ones appear here the moment they're shared, and disappear after <span id="ttl-label">15 minutes</span>.</p>
+      <div class="tabs" role="tablist">
+        <button class="tab" id="tab-codes" role="tab" type="button" aria-controls="panel-codes">Codes</button>
+        <button class="tab" id="tab-todo" role="tab" type="button" aria-controls="panel-todo">To-do <span class="count" id="tab-todo-count"></span></button>
+      </div>
+      <div id="panel-codes" role="tabpanel" aria-labelledby="tab-codes">
+        <ul class="items" id="items" aria-live="polite"></ul>
+        <div class="empty" id="empty">
+          <p><strong>No OTPs right now.</strong></p>
+          <p class="muted">New ones appear here the moment they're shared, and disappear after <span id="ttl-label">15 minutes</span>.</p>
+        </div>
+      </div>
+      <div id="panel-todo" role="tabpanel" aria-labelledby="tab-todo" hidden>
+        <form class="todo-add" id="todo-form" autocomplete="off">
+          <input id="todo-input" type="text" maxlength="500" placeholder="Add an item" aria-label="New to-do item">
+          <button type="submit">Add</button>
+        </form>
+        <ul class="todo-items" id="todo-items"></ul>
+        <div class="empty" id="todo-empty" hidden>
+          <p><strong>Nothing on the list.</strong></p>
+          <p class="muted">Items added here show up on every device in the household.</p>
+        </div>
+        <div class="todo-foot">
+          <span class="muted small" id="todo-status"></span>
+          <button class="ghost small" id="todo-clear" type="button" hidden>Clear done</button>
+        </div>
+        <div class="undo" id="todo-undo" role="status" hidden>
+          <span>Item deleted.</span>
+          <button class="ghost small" id="todo-undo-btn" type="button">Undo</button>
+        </div>
       </div>
     </section>
   </main>
+
+  <template id="tpl-todo">
+    <li class="todo">
+      <input type="checkbox">
+      <div class="todo-body">
+        <span class="todo-text" title="Click to edit"></span>
+        <span class="todo-meta muted small"></span>
+      </div>
+      <button class="todo-delete" type="button" title="Delete">×</button>
+    </li>
+  </template>
 
   <template id="tpl-item">
     <li class="item">

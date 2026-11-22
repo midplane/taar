@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import * as C from "../public/js/crypto.js";
 import { Device, otpPayload } from "./lib/device.mjs";
 import { detectOtp } from "./lib/otp.mjs";
+import { TodoList } from "../public/js/list.js";
 
 const PORT = 8799;
 const RELAY = process.env.RELAY ?? `http://127.0.0.1:${PORT}`;
@@ -125,12 +126,14 @@ async function main() {
 
   // Laptop watches live.
   const live = [];
+  const liveList = [];
   let closeCode = null;
   let ready;
   const readyP = new Promise((r) => (ready = r));
   const ws = laptop.connect((ev) => {
     if (ev.type === "ready") ready();
-    if (ev.type === "item") live.push(ev.item);
+    if (ev.type === "item" && ev.item.payload.kind.startsWith("todo")) liveList.push(ev.item);
+    else if (ev.type === "item") live.push(ev.item);
     if (ev.type === "close") closeCode = ev.code;
   });
   await readyP;
@@ -191,10 +194,70 @@ async function main() {
     assert.equal(r.status, 403);
   });
 
+  const ITEM = (n) => `item${n}${"i".repeat(17)}`;
+  const texts = (d) => d.todo.visible().map((r) => `${r.text}${r.done ? " ✓" : ""}`);
+
+  await step("to-do: an item added on my phone reaches the partner and the laptop (live too)", async () => {
+    await mine.pushList(mine.todo.add("Milk", ITEM(1)));
+    await mine.pushList(mine.todo.add("Bread", ITEM(2)));
+    assert.equal(await partner.pullList(), 2);
+    assert.equal(await laptop.pullList(), 2);
+    assert.deepEqual(texts(partner), ["Bread", "Milk"]);
+    assert.deepEqual(texts(laptop), texts(partner));
+    for (let i = 0; i < 40 && liveList.length < 2; i++) await sleep(50);
+    assert.equal(liveList.length, 2, "laptop socket got both list ops");
+  });
+
+  await step("to-do: offline edits on three devices converge (per field, delete wins)", async () => {
+    const e1 = partner.todo.setText(ITEM(1), "Oat milk");
+    const e2 = laptop.todo.setDone(ITEM(1), true);
+    const e3 = mine.todo.remove([ITEM(2)]);
+    const e4 = laptop.todo.setText(ITEM(2), "Brown bread"); // after the delete, still loses
+    await partner.pushList(e1);
+    await laptop.pushList([...e2, ...e4]);
+    await mine.pushList(e3);
+    for (const d of [mine, partner, laptop]) await d.pullList();
+    assert.deepEqual(texts(mine), ["Oat milk ✓"]);
+    assert.deepEqual(texts(partner), texts(mine));
+    assert.deepEqual(texts(laptop), texts(mine));
+  });
+
+  await step("to-do: acked ops are dropped from the relay", async () => {
+    for (const d of [mine, partner, laptop]) assert.equal(await d.pullList(), 0);
+  });
+
+  await step("to-do: a device with no list asks for a sync and gets a snapshot", async () => {
+    laptop.todo = new TodoList(laptop.id);
+    await laptop.requestListSync();
+    await mine.pullList(); // answers with a snapshot
+    await partner.pullList(); // so does this one; merging twice is harmless
+    await laptop.pullList();
+    assert.deepEqual(texts(laptop), ["Oat milk ✓"]);
+  });
+
+  await step("to-do: size limits are per class, and the class is checked", async () => {
+    const to = (await mine.findDevice("Partner's phone")).id;
+    const env = { v: 1, pad: "x".repeat(20_000) };
+    assert.equal((await mine.api("POST", mine.hpath("items"), { to, env })).status, 400);
+    assert.equal((await mine.api("POST", mine.hpath("items"), { to, env, class: "list" })).status, 201);
+    assert.equal((await mine.api("POST", mine.hpath("items"), { to, env, class: "nope" })).status, 400);
+    const r = await partner.api("GET", `${partner.hpath("items")}?class=list&after=0`);
+    await partner.api("POST", partner.hpath("ack"), { upTo: r.data.items.at(-1).id });
+  });
+
+  await step("to-do: list ops are queued before codes expire...", async () => {
+    await mine.pushList(mine.todo.add("Eggs", ITEM(3)));
+  });
+
   await step(`items expire after ${TTL_MS / 1000}s`, async () => {
     await sleep(TTL_MS + 1500);
     assert.equal((await laptop.inbox(0)).length, 0);
     assert.equal((await partner.inbox(0)).length, 0);
+  });
+
+  await step("...and are still there after", async () => {
+    assert.equal(await partner.pullList(), 1);
+    assert.deepEqual(texts(partner), ["Eggs", "Oat milk ✓"]);
   });
 
   await step("removing the laptop revokes it immediately and closes its socket", async () => {

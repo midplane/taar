@@ -1,0 +1,94 @@
+{
+  "about": "To-do merge cases. Each batch is a list of records, as received in a todo-op or todo-snapshot. Implementations must reach `expect` whatever order the batches arrive in (tests try forward, reverse and every rotation). A and B are device ids.",
+  "devices": { "A": "aaaaaaaaaaaaaaaaaaaaaa", "B": "bbbbbbbbbbbbbbbbbbbbbb" },
+  "cases": [
+    {
+      "name": "add on one device",
+      "batches": [
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"], "done": [false, 100, "aaaaaaaaaaaaaaaaaaaaaa"] }]
+      ],
+      "expect": [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"], "done": [false, 100, "aaaaaaaaaaaaaaaaaaaaaa"] }]
+    },
+    {
+      "name": "later clock wins",
+      "batches": [
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 200, "aaaaaaaaaaaaaaaaaaaaaa"] }],
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Oat milk", 150, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+      ],
+      "expect": [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 200, "aaaaaaaaaaaaaaaaaaaaaa"] }]
+    },
+    {
+      "name": "equal clocks: higher device id wins",
+      "batches": [
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 300, "aaaaaaaaaaaaaaaaaaaaaa"] }],
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Oat milk", 300, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+      ],
+      "expect": [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Oat milk", 300, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+    },
+    {
+      "name": "fields merge separately: one rewords, the other ticks",
+      "batches": [
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"], "done": [false, 100, "aaaaaaaaaaaaaaaaaaaaaa"] }],
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk, 2 litres", 400, "aaaaaaaaaaaaaaaaaaaaaa"] }],
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "done": [true, 410, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+      ],
+      "expect": [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk, 2 litres", 400, "aaaaaaaaaaaaaaaaaaaaaa"], "done": [true, 410, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+    },
+    {
+      "name": "delete wins over a later edit",
+      "batches": [
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"], "done": [false, 100, "aaaaaaaaaaaaaaaaaaaaaa"] }],
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "deleted": [true, 200, "aaaaaaaaaaaaaaaaaaaaaa"] }],
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Oat milk", 900, "bbbbbbbbbbbbbbbbbbbbbb"], "done": [true, 900, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+      ],
+      "expect": [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "deleted": [true, 200, "aaaaaaaaaaaaaaaaaaaaaa"] }]
+    },
+    {
+      "name": "two deletes keep the newer stamp",
+      "batches": [
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "deleted": [true, 500, "aaaaaaaaaaaaaaaaaaaaaa"] }],
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "deleted": [true, 500, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+      ],
+      "expect": [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "deleted": [true, 500, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+    },
+    {
+      "name": "earliest created time is kept",
+      "batches": [
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 120, "text": ["Milk", 120, "aaaaaaaaaaaaaaaaaaaaaa"] }],
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "done": [true, 130, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+      ],
+      "expect": [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 120, "aaaaaaaaaaaaaaaaaaaaaa"], "done": [true, 130, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+    },
+    {
+      "name": "duplicates change nothing",
+      "batches": [
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"] }],
+        [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"] }]
+      ],
+      "expect": [{ "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"] }]
+    },
+    {
+      "name": "several items in one snapshot",
+      "batches": [
+        [
+          { "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"] },
+          { "id": "item2iiiiiiiiiiiiiiiii", "created": 110, "deleted": [true, 140, "aaaaaaaaaaaaaaaaaaaaaa"] }
+        ],
+        [{ "id": "item2iiiiiiiiiiiiiiiii", "created": 110, "text": ["Bread", 110, "bbbbbbbbbbbbbbbbbbbbbb"] }]
+      ],
+      "expect": [
+        { "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"] },
+        { "id": "item2iiiiiiiiiiiiiiiii", "created": 110, "deleted": [true, 140, "aaaaaaaaaaaaaaaaaaaaaa"] }
+      ]
+    }
+  ],
+  "invalid": [
+    { "why": "no fields", "record": { "id": "item1iiiiiiiiiiiiiiiii", "created": 100 } },
+    { "why": "bad id", "record": { "id": "short", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"] } },
+    { "why": "empty text", "record": { "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["", 100, "aaaaaaaaaaaaaaaaaaaaaa"] } },
+    { "why": "deleted false", "record": { "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "deleted": [false, 100, "aaaaaaaaaaaaaaaaaaaaaa"] } },
+    { "why": "fractional clock", "record": { "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "done": [true, 1.5, "aaaaaaaaaaaaaaaaaaaaaa"] } },
+    { "why": "done not boolean", "record": { "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "done": ["yes", 100, "aaaaaaaaaaaaaaaaaaaaaa"] } },
+    { "why": "op stamped by another device", "sender": "bbbbbbbbbbbbbbbbbbbbbb", "record": { "id": "item1iiiiiiiiiiiiiiiii", "created": 100, "text": ["Milk", 100, "aaaaaaaaaaaaaaaaaaaaaa"] } }
+  ]
+}

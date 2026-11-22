@@ -6,6 +6,7 @@
 //   npm run phone -- send "<sms text>" --from VM-HDFCBK [--to "Laptop"]
 //   npm run phone -- roster | inbox | watch
 //   npm run phone -- remove "Laptop"
+//   npm run phone -- todo [add "Milk" | done 2 | undone 2 | edit 2 "Oat milk" | rm 2 | sync]   the shared list
 //   npm run phone -- join --name "Partner's phone" --state .phone2.json   join as a second phone
 //
 // Options: --relay URL (default http://127.0.0.1:8787), --state FILE (default .phone.json), --yes,
@@ -13,6 +14,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
+import { randomId } from "../public/js/crypto.js";
 import { Device, otpPayload } from "./lib/device.mjs";
 import { detectOtp } from "./lib/otp.mjs";
 
@@ -121,6 +123,34 @@ const commands = {
     const got = await d.inbox(0);
     if (got.length === 0) console.log("Nothing shared with this phone in the last 15 minutes.");
     got.forEach(printItem);
+  },
+
+  async todo() {
+    const d = await load();
+    const rest = positionals.slice(2);
+    await d.pullList();
+    const pick = (n) => {
+      const r = d.todo.visible().at(Number(n) - 1);
+      if (!r) throw new Error(`no item ${n}`);
+      return r.id;
+    };
+    const edits = {
+      add: () => d.todo.add(rest.join(" "), randomId()),
+      done: () => d.todo.setDone(pick(rest[0]), true),
+      undone: () => d.todo.setDone(pick(rest[0]), false),
+      edit: () => d.todo.setText(pick(rest[0]), rest.slice(1).join(" ")),
+      rm: () => d.todo.remove([pick(rest[0])]),
+    };
+    if (arg === "sync") await d.requestListSync();
+    else if (arg) {
+      if (!edits[arg]) throw new Error(`unknown todo command "${arg}"`);
+      await d.pushList(edits[arg]());
+    }
+    await save(d);
+    const roster = await d.roster();
+    const rows = d.todo.visible();
+    if (rows.length === 0) console.log("The list is empty.");
+    rows.forEach((r, i) => console.log(`${String(i + 1).padStart(2)}. [${r.done ? "x" : " "}] ${r.text}  (${roster.get(r.by)?.name ?? "?"})`));
   },
 
   async watch() {

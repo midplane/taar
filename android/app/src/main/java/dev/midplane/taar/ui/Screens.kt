@@ -217,7 +217,8 @@ private fun SetupScreen(vm: MainViewModel) {
     val relayOk = relay.trim().let { it.startsWith("https://") || (BuildConfig.DEBUG && it.startsWith("http://")) }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 20.dp, vertical = 32.dp),
+        // imePadding must wrap verticalScroll: it shrinks the viewport, not just the content's bottom.
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Mark(56.dp)
@@ -746,7 +747,8 @@ private fun PairScreen(vm: MainViewModel, scan: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Bar("Pair a device", onBack = vm::cancelPairing)
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 16.dp, vertical = 4.dp),
+            // imePadding wraps the scroll so the keyboard shrinks the viewport (see SetupScreen).
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (val step = vm.pair) {

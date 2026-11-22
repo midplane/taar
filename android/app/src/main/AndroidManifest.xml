@@ -6,6 +6,11 @@
     <!-- Share from history: codes from the last 2 days of the SMS inbox. -->
     <uses-permission android:name="android.permission.READ_SMS" />
 
+    <!-- Don't filter out non-telephony devices; SMS features simply won't be available there. -->
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

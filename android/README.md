@@ -31,7 +31,16 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 **The release key is the app's identity.** Android only installs an update signed with the same key, so
 if `~/.taar` is lost, updating means uninstalling, which deletes the household keys on that phone.
-Without `~/.taar/keystore.properties` (or `$TAAR_SIGNING`) release builds come out unsigned.
+Without `~/.taar/keystore.properties` (or `$TAAR_SIGNING`) release builds come out unsigned. Release
+builds are minified and resource-shrunk with R8, signed with the v1, v2 and v3 schemes, and get their
+version from git (below); CI builds the release variant to catch R8 regressions.
+
+### Versioning
+
+Versions come from the UTC time of the latest git commit, so each commit builds a newer,
+installable version without a manual bump: `versionName` is `yymmdd.HHMM` (for example
+`261122.0909`) and `versionCode` is minutes since 2020-01-01. A source tarball without git
+history falls back to the build time. Debug builds append `-debug` to the version name.
 
 Installing with `adb install` matters. Android treats SMS access (receive and read) as a restricted
 permission and only lets the installer grant it. adb does; a downloaded APK opened from Files would need
@@ -92,6 +101,8 @@ node scripts/phone.mjs inbox --state .phone-m3.json  # after sharing it from the
 
 | Path | What |
 | --- | --- |
+| `gradle/libs.versions.toml` | Single source of truth for plugin and dependency versions |
+| `app/proguard-rules.pro` | R8 rules: keeps the WorkManager worker and crash stack-trace lines |
 | `core/Crypto.kt` | Protocol crypto (P-256, HKDF, AES-GCM, P1363 signatures, roster checks). Pure JVM. |
 | `core/OtpDetector.kt` | Port of `relay/scripts/lib/otp.mjs`. |
 | `core/Household.kt` | Relay client, founding, pairing, sending, opening received codes. |

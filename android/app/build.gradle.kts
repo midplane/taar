@@ -1,10 +1,30 @@
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Properties
 
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
 }
+
+// Versioning: derived from the UTC time of the latest git commit, so every build of a commit
+// gets the same version.
+//   versionName = yymmdd.HHMM               e.g. 261122.0909
+//   versionCode = minutes since 2020-01-01  (always increasing; fits Android's int limit)
+// Falls back to the current time when git history isn't available (e.g. a source tarball).
+val versionTime: Instant = runCatching {
+    providers.exec {
+        commandLine("git", "log", "-1", "--format=%ct")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim().toLong().let(Instant::ofEpochSecond)
+}.getOrElse { Instant.now() }
+
+val appVersionName: String =
+    DateTimeFormatter.ofPattern("yyMMdd.HHmm").withZone(ZoneOffset.UTC).format(versionTime)
+val appVersionCode: Int =
+    ((versionTime.epochSecond - Instant.parse("2020-01-01T00:00:00Z").epochSecond) / 60).toInt()
 
 // Release signing comes from ~/.taar/keystore.properties (made by scripts/make-release-key.sh),
 // or the file named by $TAAR_SIGNING. Without it, release builds come out unsigned.
@@ -29,8 +49,8 @@ android {
         minSdk = 31
         // Stay on 36: Android 17 holds OTP SMS back for three hours from apps targeting 37+.
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         buildConfigField("String", "DEFAULT_RELAY", "\"$defaultRelay\"")
     }
 
@@ -41,13 +61,20 @@ android {
                 storePassword = releaseSigning.getProperty("storePassword")
                 keyAlias = releaseSigning.getProperty("keyAlias")
                 keyPassword = releaseSigning.getProperty("keyPassword")
+                // Sign with every scheme: some installers require the legacy v1 (JAR) signature too,
+                // which AGP otherwise skips for minSdk >= 24.
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
             resValue("string", "app_name", "Taar")
         }
@@ -71,20 +98,19 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2025.04.01")
-    implementation(composeBom)
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.material:material-icons-core")
-    implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("androidx.core:core-ktx:1.16.0")
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
-    implementation("com.google.zxing:core:3.4.1") // draws the join QR code
-    implementation("com.squareup.okhttp3:okhttp:4.12.0") // WebSocket for Get OTP
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.material.icons.core)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.play.services.code.scanner)
+    implementation(libs.zxing.core) // draws the join QR code
+    implementation(libs.okhttp) // WebSocket for Get OTP
 
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
+    testImplementation(libs.junit)
+    testImplementation(libs.json)
 }

@@ -50,6 +50,9 @@ jobs:
       - name: Unit tests and debug build
         working-directory: android
         run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - name: Release build (R8/shrink; unsigned without signing material)
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease lintRelease
       - name: Kotlin crypto output verifies in JavaScript
         working-directory: relay
         run: node scripts/vectors.mjs --check ../android/app/build/kotlin-vectors.json

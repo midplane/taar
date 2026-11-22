@@ -151,7 +151,12 @@ private fun Bar(title: String, onBack: (() -> Unit)? = null, actions: @Composabl
 }
 
 @Composable
-private fun Panel(modifier: Modifier = Modifier, highlight: Boolean = false, content: @Composable () -> Unit) {
+private fun Panel(
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false,
+    padding: PaddingValues = PaddingValues(16.dp),
+    content: @Composable () -> Unit,
+) {
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = CardShape,
@@ -160,7 +165,7 @@ private fun Panel(modifier: Modifier = Modifier, highlight: Boolean = false, con
             if (highlight) 2.dp else 1.dp,
             if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
         ),
-    ) { Column(Modifier.padding(16.dp)) { content() } }
+    ) { Column(Modifier.padding(padding)) { content() } }
 }
 
 @Composable
@@ -203,7 +208,7 @@ private fun rememberNow(everyMs: Long = 30_000): Long {
 }
 
 private fun ago(t: Long, now: Long): String =
-    if (now - t < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(t, now, DateUtils.MINUTE_IN_MILLIS).toString()
+    if (now - t < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(t, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
 
 // ---------- setup ----------
 
@@ -500,35 +505,73 @@ private fun SectionTitle(text: String) {
     )
 }
 
+private val CompactCardPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+private val CompactButtonPadding = PaddingValues(horizontal = 10.dp)
+
+/** Badge (for delivery and ride codes), sender and age on one small line. */
 @Composable
-private fun CodeRow(code: String) {
+private fun CardHeader(kind: String, sender: String, age: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
+        if (kind != "otp") {
+            KindBadge(kind)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            sender, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        Muted(age, small = true)
+    }
+}
+
+/** The code, with its actions on the same line. */
+@Composable
+private fun CodeRow(code: String, actions: @Composable () -> Unit = {}) {
     val ctx = LocalContext.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             code,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize = 32.sp,
+            fontSize = 28.sp,
             letterSpacing = 2.sp,
-            modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = { copy(ctx, code, "Code") }) { Text("Copy") }
+        actions()
+        TextButton(onClick = { copy(ctx, code, "Code") }, contentPadding = CompactButtonPadding) { Text("Copy") }
     }
+}
+
+@Composable
+private fun CardFooter(text: String, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    if (text.isEmpty()) return
+    Text(
+        text, color = color, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(end = 8.dp),
+    )
+}
+
+@Composable
+private fun SmsDetails(smsFrom: String, body: String) {
+    HorizontalDivider(Modifier.padding(top = 8.dp, bottom = 6.dp, end = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+    if (smsFrom.isNotEmpty()) Muted("From $smsFrom", small = true)
+    Spacer(Modifier.height(2.dp))
+    Text(body, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
 }
 
 @Composable
 private fun RecentCard(r: Recent, now: Long, canShare: Boolean, onShare: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Panel(Modifier.clickable { open = !open }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (r.kind != "otp") {
-                KindBadge(r.kind)
-                Spacer(Modifier.width(8.dp))
+    Panel(Modifier.clickable { open = !open }, padding = CompactCardPadding) {
+        CardHeader(r.kind, r.sender, ago(r.receivedAt, now))
+        CodeRow(r.code) {
+            if (canShare && r.status != "sending") {
+                TextButton(onClick = onShare, contentPadding = CompactButtonPadding) {
+                    Text(if (r.status == "sent") "Share again" else "Share")
+                }
             }
-            Text(r.sender, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Muted(ago(r.receivedAt, now), small = true)
         }
-        CodeRow(r.code)
         val (statusColor, statusText) = when (r.status) {
             "sending" -> MaterialTheme.colorScheme.onSurfaceVariant to r.detail.ifEmpty { "Sending…" }
             "failed" -> MaterialTheme.colorScheme.error to "Not sent: ${r.detail}"
@@ -536,41 +579,19 @@ private fun RecentCard(r: Recent, now: Long, canShare: Boolean, onShare: () -> U
             "kept" -> MaterialTheme.colorScheme.onSurfaceVariant to r.detail.ifEmpty { "Not shared" }
             else -> MaterialTheme.colorScheme.onSurfaceVariant to r.detail
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(statusText, color = statusColor, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            if (canShare && r.status != "sending") {
-                TextButton(onClick = onShare) { Text(if (r.status == "sent") "Share again" else "Share") }
-            }
-        }
-        if (open) {
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            Muted("From ${r.smsFrom}", small = true)
-            Spacer(Modifier.height(4.dp))
-            Text(r.body, style = MaterialTheme.typography.bodySmall)
-        }
+        CardFooter(statusText, statusColor)
+        if (open) SmsDetails(r.smsFrom, r.body)
     }
 }
 
 @Composable
 private fun ReceivedCard(r: Received, now: Long, highlight: Boolean) {
     var open by remember { mutableStateOf(false) }
-    Panel(Modifier.clickable { open = !open }, highlight = highlight) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (r.kind != "otp") {
-                KindBadge(r.kind)
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(r.sender, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Muted(ago(r.storedAt, now), small = true)
-        }
+    Panel(Modifier.clickable { open = !open }, highlight = highlight, padding = CompactCardPadding) {
+        CardHeader(r.kind, r.sender, ago(r.storedAt, now))
         CodeRow(r.code)
-        Muted("Shared by ${r.fromName}", small = true)
-        if (open && r.body.isNotEmpty()) {
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            if (r.smsFrom.isNotEmpty()) Muted("From ${r.smsFrom}", small = true)
-            Spacer(Modifier.height(4.dp))
-            Text(r.body, style = MaterialTheme.typography.bodySmall)
-        }
+        CardFooter("Shared by ${r.fromName}")
+        if (open && r.body.isNotEmpty()) SmsDetails(r.smsFrom, r.body)
     }
 }
 

@@ -15,9 +15,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let dev;
 async function startRelay() {
   if (process.env.RELAY) return;
-  dev = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--var", `ITEM_TTL_MS:${TTL_MS}`, "--var", `FOUNDING_SECRET:${FOUNDING}`], {
+  // Run wrangler directly in its own process group, so cleanup can stop it and the runtime it starts.
+  const wrangler = new URL("../node_modules/.bin/wrangler", import.meta.url).pathname;
+  dev = spawn(wrangler, ["dev", "--port", String(PORT), "--ip", "127.0.0.1", "--var", `ITEM_TTL_MS:${TTL_MS}`, "--var", `FOUNDING_SECRET:${FOUNDING}`], {
     cwd: new URL("..", import.meta.url).pathname,
     stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
   });
   let log = "";
   dev.stdout.on("data", (d) => (log += d));
@@ -228,4 +231,13 @@ main()
     console.error("\nFAILED:", e);
     process.exitCode = 1;
   })
-  .finally(() => dev?.kill());
+  .finally(() => {
+    // Stop the whole group (wrangler and its workerd children), then exit: open pipes or sockets
+    // left behind would otherwise keep Node alive and hang CI.
+    if (dev?.pid) {
+      try {
+        process.kill(-dev.pid, "SIGTERM");
+      } catch {}
+    }
+    setTimeout(() => process.exit(process.exitCode ?? 0), 500);
+  });

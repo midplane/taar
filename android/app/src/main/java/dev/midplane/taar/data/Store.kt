@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import androidx.core.content.edit
 import dev.midplane.taar.core.Crypto
 import dev.midplane.taar.core.Member
 import dev.midplane.taar.core.Received
@@ -120,15 +121,33 @@ object Store {
     /** Codes other devices shared with this phone, newest first. */
     val received: StateFlow<List<Received>> = _received
 
+    /**
+     * True if saved data existed but couldn't be read (for example the Keystore key was lost), so this
+     * phone started fresh. The UI tells the user once; the household needs setting up again.
+     */
+    @Volatile var startedFresh = false
+        private set
+
     fun load(ctx: Context) = synchronized(lock) {
         if (loaded) return
-        _member.value = Vault.read(ctx, "member")?.let { Member.fromJson(JSONObject(it)) }
-        _recent.value = Vault.read(ctx, "recent")?.let { s ->
-            JSONArray(s).let { a -> (0 until a.length()).map { Recent.fromJson(a.getJSONObject(it)) } }
-        } ?: emptyList()
-        _received.value = Vault.read(ctx, "received")?.let { s ->
-            JSONArray(s).let { a -> (0 until a.length()).map { Received.fromJson(a.getJSONObject(it)) } }
-        } ?: emptyList()
+        try {
+            _member.value = Vault.read(ctx, "member")?.let { Member.fromJson(JSONObject(it)) }
+            _recent.value = Vault.read(ctx, "recent")?.let { s ->
+                JSONArray(s).let { a -> (0 until a.length()).map { Recent.fromJson(a.getJSONObject(it)) } }
+            } ?: emptyList()
+            _received.value = Vault.read(ctx, "received")?.let { s ->
+                JSONArray(s).let { a -> (0 until a.length()).map { Received.fromJson(a.getJSONObject(it)) } }
+            } ?: emptyList()
+        } catch (e: Exception) {
+            // Unreadable vault: never crash-loop. Drop it and start as a fresh install.
+            android.util.Log.e("Taar", "saved data unreadable, starting fresh: ${e.javaClass.simpleName}")
+            listOf("member", "recent", "received").forEach { Vault.delete(ctx, it) }
+            prefs(ctx).edit { clear() }
+            _member.value = null
+            _recent.value = emptyList()
+            _received.value = emptyList()
+            startedFresh = true
+        }
         loaded = true
     }
 
@@ -140,7 +159,7 @@ object Store {
             Vault.delete(ctx, "received")
             _recent.value = emptyList()
             _received.value = emptyList()
-            prefs(ctx).edit().clear().apply()
+            prefs(ctx).edit { clear() }
         } else {
             Vault.write(ctx, "member", m.toJson().toString())
         }
@@ -208,5 +227,5 @@ object Store {
         return prefs(ctx).getBoolean("auto.$deviceId", m.founderSigPub == m.keys.sigPubB64)
     }
 
-    fun setAutoTo(ctx: Context, deviceId: String, on: Boolean) = prefs(ctx).edit().putBoolean("auto.$deviceId", on).apply()
+    fun setAutoTo(ctx: Context, deviceId: String, on: Boolean) = prefs(ctx).edit { putBoolean("auto.$deviceId", on) }
 }

@@ -21,6 +21,7 @@ Needs JDK 17 and the Android SDK. Set `ANDROID_HOME`, or put `sdk.dir=/path/to/a
 | --- | --- | --- |
 | release | `dev.midplane.taar` | The phones. Signed with the Taar release key. |
 | debug | `dev.midplane.taar.debug` | Testing. Installs alongside release, can reach a relay on your development machine, accepts fake SMS from adb. |
+| qa | `dev.midplane.taar.qa` | The release code exactly as shipped (R8-shrunk, not debuggable) plus the debug test hooks, signed with the debug key. Run the flows on it before installing a release build on a phone. |
 
 ```sh
 ./scripts/make-release-key.sh    # once: creates ~/.taar/release.jks + keystore.properties; back them up

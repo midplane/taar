@@ -77,13 +77,32 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
             resValue("string", "app_name", "Taar")
+            buildConfigField("boolean", "TEST_HOOKS", "false")
         }
         debug {
             // Debug builds install alongside the real app and can talk to a local development relay.
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
             resValue("string", "app_name", "Taar debug")
+            buildConfigField("boolean", "TEST_HOOKS", "true")
         }
+        // The release code exactly as shipped (R8-shrunk, not debuggable), plus the debug test hooks
+        // (plain HTTP to a local relay, fake SMS from adb), signed with the debug key. Use it to check
+        // that shrinking didn't break anything before installing a release build on a phone.
+        create("qa") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            resValue("string", "app_name", "Taar QA")
+            buildConfigField("boolean", "TEST_HOOKS", "true")
+            matchingFallbacks += listOf("release")
+        }
+    }
+    sourceSets.getByName("qa") {
+        manifest.srcFile("src/debug/AndroidManifest.xml")
+        java.srcDir("src/debug/java")
+        res.srcDir("src/debug/res")
     }
     buildFeatures {
         compose = true

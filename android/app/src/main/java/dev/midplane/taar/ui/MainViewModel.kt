@@ -77,6 +77,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch(Dispatchers.IO) {
             Store.load(ctx)
+            if (Store.startedFresh) message = "Taar couldn't read its saved data, so this phone needs setting up again."
             refresh()
         }
     }

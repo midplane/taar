@@ -123,6 +123,8 @@ The [relay README](relay/README.md) covers the local relay and command-line stan
 laptop. The [Android README](android/README.md) covers debug builds, fake SMS over adb, and testing two
 phones with an emulator.
 
+Releasing a new version (relay deploy, signed APK, checks to run first) is in [`RELEASING.md`](RELEASING.md).
+
 ## Contributing
 
 Issues and pull requests are welcome; see [`CONTRIBUTING.md`](CONTRIBUTING.md). By participating, you agree

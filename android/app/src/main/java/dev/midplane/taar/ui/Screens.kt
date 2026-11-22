@@ -214,7 +214,7 @@ private fun SetupScreen(vm: MainViewModel) {
     var code by remember { mutableStateOf("") }
     // Builds without a default relay (see android/README.md) ask for it up front.
     var advanced by remember { mutableStateOf(BuildConfig.DEFAULT_RELAY.isBlank()) }
-    val relayOk = relay.trim().let { it.startsWith("https://") || (BuildConfig.DEBUG && it.startsWith("http://")) }
+    val relayOk = relay.trim().let { it.startsWith("https://") || (BuildConfig.TEST_HOOKS && it.startsWith("http://")) }
 
     Column(
         // imePadding must wrap verticalScroll: it shrinks the viewport, not just the content's bottom.

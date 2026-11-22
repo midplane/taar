@@ -211,7 +211,10 @@ async function main() {
 
   await step("flooding the pairing routes gets rate-limited (429)", async () => {
     const pid = C.randomId();
-    const codes = await Promise.all(Array.from({ length: 150 }, () => fetch(`${RELAY}/api/pair/${pid}`).then((r) => r.status)));
+    // Its own client address (TEST-NET-3), so the flood doesn't throttle anything else hitting this relay.
+    // Cloudflare sets this header itself in production; locally it passes through.
+    const headers = { "cf-connecting-ip": "203.0.113.9" };
+    const codes = await Promise.all(Array.from({ length: 150 }, () => fetch(`${RELAY}/api/pair/${pid}`, { headers }).then((r) => r.status)));
     assert.ok(codes.includes(429), `expected some 429s, got ${[...new Set(codes)]}`);
     assert.ok(codes.includes(204));
   });

@@ -51,7 +51,8 @@ npx wrangler secret put FOUNDING_SECRET   # paste a long random code; you'll typ
 **Who can use the relay.** The page is public, but it holds no secrets. Creating a household needs
 `FOUNDING_SECRET`, and a relay without one refuses all new households. Answering a pairing code needs
 the token of a phone already in a household. Everything else needs a device token. The open routes
-are rate-limited per IP (Cloudflare's rate limiting binding, see `wrangler.jsonc`). The relay
+are rate-limited per IP (Cloudflare's rate limiting binding, see `wrangler.jsonc`). The laptop page is
+served with a strict Content-Security-Policy and no-framing, no-referrer headers (`public/_headers`). The relay
 only ever sees encrypted items (see `../PROTOCOL.md`). Changing the secret later doesn't affect
 households that already exist.
 

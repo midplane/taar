@@ -2,7 +2,8 @@
 
 Last updated: 22 November 2026
 
-Taar moves one-time codes (OTPs) from your Android phone to other devices in your own household. It is
+Taar moves one-time codes (OTPs) from your Android phone to other devices in your own household, and keeps
+a to-do list the household shares. It is
 open source, it has no accounts, ads, analytics or trackers, and it doesn't sell or share data with anyone.
 
 ## Who runs what
@@ -24,19 +25,27 @@ Taar asks for permission to receive and read SMS so it can find one-time codes.
 
 ## What stays on your phone
 
-- Your device's private keys, its relay token, the household's device list, and codes from the last two
-  days. These are encrypted with a key held in the Android Keystore and are excluded from backups.
+- Your device's private keys, its relay token, the household's device list, codes from the last two
+  days, and the to-do list. These are encrypted with a key held in the Android Keystore and are excluded from backups.
 - Uninstalling the app, or clearing its data, deletes all of it.
+
+## The to-do list
+
+Each device keeps its own copy of the list. Every change is encrypted on the device, separately for each
+other device in the household, and sent through your relay. Deleted items are forgotten 60 days after
+they were deleted.
 
 ## What the relay can see
 
-The relay never sees codes or SMS text; it only stores encrypted items. It can see:
+The relay never sees codes, SMS text or to-do items; it only stores encrypted items. It can see:
 
 - household and device IDs, and the device names you choose;
-- when items were sent, how big they are, and which device sent to which;
+- when items were sent, how big they are, which device sent to which, and whether an item is a code or a
+  to-do list change;
 - IP addresses, and request logs kept by Cloudflare as the hosting provider.
 
-Encrypted items are deleted from the relay 15 minutes after they're sent. Pairing requests expire after
+Encrypted codes are deleted from the relay 15 minutes after they're sent. Encrypted to-do changes are
+deleted once the receiving device has fetched them, or after 30 days. Pairing requests expire after
 5 minutes. A device's records are deleted when it's removed from the household.
 
 ## The laptop page

@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -87,6 +88,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import dev.midplane.taar.core.Received
+import dev.midplane.taar.core.Todo
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.style.TextDecoration
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -108,6 +112,7 @@ fun App(vm: MainViewModel, resumes: Int, hasSms: () -> Boolean, openAppSettings:
             Screen.Pair -> vm.screen = Screen.Devices
             Screen.Join -> vm.cancelJoin()
             Screen.GetOtp -> vm.leaveGetOtp()
+            Screen.Todo -> vm.leaveTodo()
             else -> vm.screen = Screen.Home
         }
     }
@@ -120,6 +125,7 @@ fun App(vm: MainViewModel, resumes: Int, hasSms: () -> Boolean, openAppSettings:
                 vm.screen == Screen.Devices -> DevicesScreen(vm)
                 vm.screen == Screen.Pair -> PairScreen(vm, scan)
                 vm.screen == Screen.GetOtp -> GetOtpScreen(vm)
+                vm.screen == Screen.Todo -> TodoScreen(vm)
                 else -> HomeScreen(vm, resumes, hasSms, openAppSettings)
             }
         }
@@ -377,7 +383,10 @@ private fun HomeScreen(vm: MainViewModel, resumes: Int, hasSms: () -> Boolean, o
     val others = vm.devices.filter { it.id != me?.id }
 
     Column(Modifier.fillMaxSize()) {
-        Bar("Taar") { TextButton(onClick = { vm.screen = Screen.Devices }) { Text("Devices") } }
+        Bar("Taar") {
+            TextButton(onClick = vm::openTodo) { Text("To-do") }
+            TextButton(onClick = { vm.screen = Screen.Devices }) { Text("Devices") }
+        }
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
@@ -671,6 +680,110 @@ private fun GetOtpScreen(vm: MainViewModel) {
             }
             items(shown, key = { it.key }) { ReceivedCard(it, now, highlight = it.key in vm.fresh) }
         }
+    }
+}
+
+// ---------- to-do ----------
+
+@Composable
+private fun TodoScreen(vm: MainViewModel) {
+    val rows by vm.todo.collectAsState()
+    val waiting by vm.todoWaiting.collectAsState()
+    val me = vm.member.collectAsState().value
+    val now = rememberNow()
+    val shown = rows.filter { it.id !in vm.todoPending }
+    val doneCount = shown.count { it.done }
+    var draft by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<Todo.Row?>(null) }
+    val names = vm.devices.associate { it.id to it.name }
+    fun who(id: String) = if (id == me?.id) "this phone" else names[id] ?: "another device"
+    fun add() {
+        if (draft.isNotBlank()) vm.todoAdd(draft)
+        draft = ""
+    }
+
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Bar("To-do", onBack = vm::leaveTodo) {
+            if (doneCount > 0) TextButton(onClick = vm::todoClearDone) { Text("Clear $doneCount done") }
+        }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(Todo.MAX_TEXT) },
+                placeholder = { Text("Add an item") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { add() }),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = { add() }, enabled = draft.isNotBlank(), modifier = Modifier.height(56.dp)) { Text("Add") }
+        }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        ) {
+            if (shown.isEmpty()) item {
+                Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Nothing on the list", fontWeight = FontWeight.SemiBold)
+                    Muted("Items added here show up on every device in the household.", small = true)
+                }
+            }
+            items(shown, key = { it.id }) { r ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = r.done, onCheckedChange = { vm.todoSetDone(r.id, it) })
+                    Column(Modifier.weight(1f).clickable { editing = r }.padding(vertical = 8.dp)) {
+                        Text(
+                            r.text,
+                            color = if (r.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            textDecoration = if (r.done) TextDecoration.LineThrough else null,
+                        )
+                        Muted("${who(r.by)} · ${ago(r.at, now)}", small = true)
+                    }
+                    IconButton(onClick = { vm.todoRemove(r.id) }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Delete ${r.text}")
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            if (waiting > 0) item {
+                Muted("$waiting change${if (waiting == 1) "" else "s"} waiting to send", Modifier.padding(top = 12.dp), small = true)
+            }
+        }
+        if (vm.todoPending.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.inverseSurface).padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (vm.todoPending.size == 1) "Item deleted" else "${vm.todoPending.size} items deleted",
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = vm::todoUndo) { Text("Undo", color = MaterialTheme.colorScheme.inversePrimary) }
+            }
+        }
+    }
+    editing?.let { r ->
+        var text by remember(r.id) { mutableStateOf(r.text) }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("Edit item") },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(Todo.MAX_TEXT) },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = text.isNotBlank(), onClick = {
+                    if (text.trim() != r.text) vm.todoSetText(r.id, text)
+                    editing = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+        )
     }
 }
 

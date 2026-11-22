@@ -18,6 +18,9 @@ import dev.midplane.taar.core.RelayException
 import dev.midplane.taar.core.otpPayload
 import dev.midplane.taar.data.Recent
 import dev.midplane.taar.data.Store
+import dev.midplane.taar.data.TodoSync
+import dev.midplane.taar.data.TodoWorker
+import org.json.JSONObject
 import dev.midplane.taar.sms.Sharing
 import dev.midplane.taar.sms.SmsInbox
 import kotlinx.coroutines.Dispatchers
@@ -45,10 +48,11 @@ sealed interface JoinStep {
 /** Get OTP: live for a few minutes, then stops. */
 data class LiveState(val startedAt: Long, val until: Long, val status: String) // connecting | live | stopped | error
 
-enum class Screen { Home, Devices, Pair, Join, GetOtp }
+enum class Screen { Home, Devices, Pair, Join, GetOtp, Todo }
 
 const val GET_OTP_BACK_MS = 5 * 60_000L
 const val GET_OTP_LIVE_MS = 5 * 60_000L
+const val TODO_UNDO_MS = 5_000L
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
@@ -56,6 +60,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val member = Store.member
     val recent = Store.recent
     val received = Store.received
+    val todo = TodoSync.rows
+    val todoWaiting = TodoSync.waiting
 
     var screen by mutableStateOf(Screen.Home)
     var devices by mutableStateOf<List<Crypto.Device>>(emptyList())
@@ -73,11 +79,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var joinJob: Job? = null
     private var liveJob: Job? = null
     private var liveConn: Live? = null
+    private var todoJob: Job? = null
+    private var todoConn: Live? = null
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
             Store.load(ctx)
             if (Store.startedFresh) message = "Taar couldn't read its saved data, so this phone needs setting up again."
+            TodoSync.load(ctx)
+            if (Store.member.value != null) TodoWorker.schedule(ctx)
             refresh()
         }
     }
@@ -123,6 +133,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 showDevices(h.roster())
                 Store.addReceived(ctx, h.inbox(0))
                 removed = false
+                TodoSync.pull(ctx)
             } catch (e: RelayException) {
                 if (e.status == 401) removed = true
             } catch (_: IOException) {
@@ -136,6 +147,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun found(name: String, relay: String, foundingCode: String) = work {
         val m = Household.found(relay, name.trim().ifEmpty { "My phone" }, foundingCode)
         Store.setMember(ctx, m)
+        TodoSync.forget()
+        TodoSync.load(ctx)
+        TodoWorker.schedule(ctx)
         showDevices(Household(m).roster())
     }
 
@@ -164,6 +178,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val m = runCatching { j.confirmed(offer) }.getOrNull()
                         if (m != null) {
                             Store.setMember(ctx, m)
+                            TodoSync.forget()
+                            TodoSync.load(ctx)
+                            TodoWorker.schedule(ctx)
                             join = null
                             screen = Screen.Home
                             refresh()
@@ -230,6 +247,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (Store.addReceived(ctx, listOf(item)).isNotEmpty()) fresh = fresh + item.key
                 }
 
+                override fun onListItem(item: JSONObject) = TodoSync.onLive(ctx, item)
+
                 override fun onClosed(code: Int) {
                     if (code == 4001) removed = true
                     live = live?.copy(status = "error")
@@ -273,7 +292,107 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.Home
     }
 
+    // ---------- to-do ----------
+
+    /** Opens the list and keeps it live (pull, then a socket) while it's on screen. */
+    fun openTodo() {
+        screen = Screen.Todo
+        todoJob?.cancel()
+        val h = household() ?: return
+        todoJob = viewModelScope.launch(Dispatchers.IO) {
+            var attempt = 0
+            while (isActive) {
+                var conn: Live? = null
+                val dead = java.util.concurrent.atomic.AtomicBoolean(false)
+                try {
+                    TodoSync.pull(ctx)
+                    conn = Live(h, System.currentTimeMillis(), object : Live.Listener {
+                        override fun onReady(items: List<Received>) {}
+                        override fun onItem(item: Received) {
+                            Store.addReceived(ctx, listOf(item))
+                        }
+                        override fun onListItem(item: JSONObject) = TodoSync.onLive(ctx, item)
+                        override fun onClosed(code: Int) {
+                            if (code == 4001) removed = true
+                            dead.set(true)
+                        }
+                        override fun onFailure(error: Throwable) {
+                            android.util.Log.w("Taar", "to-do socket failed: ${error.javaClass.simpleName}")
+                            dead.set(true)
+                        }
+                    })
+                    todoConn = conn
+                    conn.start()
+                    attempt = 0
+                    // Ping every 25 s; reconnect (and pull) as soon as the socket drops, or every few minutes anyway.
+                    for (s in 1..200) {
+                        delay(1_000)
+                        if (dead.get()) break
+                        if (s % 25 == 0) conn.ping()
+                    }
+                    if (removed) return@launch
+                    if (dead.get()) delay(minOf(60_000L, 2_000L shl attempt++.coerceAtMost(5)))
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    if (e is RelayException && e.status == 401) {
+                        removed = true
+                        return@launch
+                    }
+                    android.util.Log.w("Taar", "to-do sync failed: ${e.javaClass.simpleName}")
+                    delay(minOf(60_000L, 2_000L shl attempt++.coerceAtMost(5)))
+                } finally {
+                    conn?.stop()
+                    todoConn = null
+                }
+            }
+        }
+    }
+
+    fun leaveTodo() {
+        todoJob?.cancel()
+        todoJob = null
+        todoConn?.stop()
+        todoConn = null
+        screen = Screen.Home
+    }
+
+    private fun todoEdit(f: () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                f()
+            } catch (e: Exception) {
+                message = friendly(e)
+            }
+        }
+    }
+
+    fun todoAdd(text: String) = todoEdit { TodoSync.add(ctx, text) }
+    fun todoSetText(id: String, text: String) = todoEdit { TodoSync.setText(ctx, id, text) }
+    fun todoSetDone(id: String, done: Boolean) = todoEdit { TodoSync.setDone(ctx, id, done) }
+    /** Items deleted on screen but not yet sent, so Undo can still bring them back. */
+    var todoPending by mutableStateOf<Set<String>>(emptySet())
+    private val todoDeleteJobs = mutableMapOf<String, Job>()
+
+    fun todoRemove(id: String) {
+        todoPending = todoPending + id
+        todoDeleteJobs[id] = viewModelScope.launch {
+            delay(TODO_UNDO_MS)
+            todoDeleteJobs.remove(id)
+            withContext(Dispatchers.IO) { runCatching { TodoSync.remove(ctx, id) } }
+            todoPending = todoPending - id
+        }
+    }
+
+    fun todoUndo() {
+        todoDeleteJobs.values.forEach { it.cancel() }
+        todoDeleteJobs.clear()
+        todoPending = emptySet()
+    }
+    fun todoClearDone() = todoEdit { TodoSync.clearDone(ctx) }
+
     override fun onCleared() {
+        todoJob?.cancel()
+        todoConn?.stop()
         stopLive()
         joinJob?.cancel()
     }
@@ -316,6 +435,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             showDevices(h.roster())
             pair = PairStep.Done(p.name)
         }
+        // The new device asks for the to-do list once it's in; answer it while this screen is open.
+        viewModelScope.launch(Dispatchers.IO) {
+            for (wait in listOf(8_000L, 20_000L)) {
+                delay(wait)
+                runCatching { TodoSync.pull(ctx) }
+            }
+        }
     }
 
     fun cancelPairing() {
@@ -341,6 +467,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (e.status != 401) throw e
         }
         Store.setMember(ctx, null)
+        TodoSync.forget()
+        TodoWorker.cancel(ctx)
         devices = emptyList()
         auto.clear()
         removed = false
@@ -350,6 +478,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun forgetLocally() {
         viewModelScope.launch(Dispatchers.IO) {
             Store.setMember(ctx, null)
+            TodoSync.forget()
+            TodoWorker.cancel(ctx)
             devices = emptyList()
             auto.clear()
             removed = false

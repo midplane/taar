@@ -162,9 +162,11 @@ class Household(val me: Member, quick: Boolean = false) {
         relay.expect(relay.call("DELETE", h("devices/$deviceId"), token = me.token), 204, 404)
     }
 
-    fun send(to: Crypto.Device, payload: JSONObject) {
+    /** Seal [payload] for [to] and upload it. [cls] is the relay item class: "code" or "list". */
+    fun send(to: Crypto.Device, payload: JSONObject, cls: String = "code") {
         val sealed = Crypto.seal(Crypto.importPub(to.encPub), me.keys.sigPriv, Crypto.INFO_ITEM, Crypto.itemAad(me.hid, me.id, to.id), payload)
-        relay.expect(relay.call("POST", h("items"), JSONObject().put("to", to.id).put("env", sealed.env), me.token), 201)
+        val body = JSONObject().put("to", to.id).put("env", sealed.env).put("class", cls)
+        relay.expect(relay.call("POST", h("items"), body, me.token), 201)
     }
 
     /** Send to every other device in the household. Returns the devices it reached. */
@@ -179,19 +181,39 @@ class Household(val me: Member, quick: Boolean = false) {
 
     // ---------- receiving ----------
 
-    /** Verify the sender's signature, then decrypt. Throws SecurityException for anything untrusted. */
-    fun openItem(item: JSONObject, roster: Map<String, Crypto.Device>): Received {
+    /** Verify the sender's signature, then decrypt. Returns the sender and the payload. Throws SecurityException if untrusted. */
+    fun openPayload(item: JSONObject, roster: Map<String, Crypto.Device>): Pair<Crypto.Device, JSONObject> {
         val fromId = item.getString("from")
         val from = roster[fromId] ?: throw SecurityException("item from a device that isn't in the household")
         val env = item.getJSONObject("env")
         val aad = Crypto.itemAad(me.hid, fromId, me.id)
         if (!Crypto.verifyEnvelope(env, aad, Crypto.importPub(from.sigPub))) throw SecurityException("bad signature")
-        val p = Crypto.open(env, aad, me.keys.encPriv, Crypto.INFO_ITEM).payload
+        return from to Crypto.open(env, aad, me.keys.encPriv, Crypto.INFO_ITEM).payload
+    }
+
+    /** A shared code. Throws SecurityException for anything untrusted. */
+    fun openItem(item: JSONObject, roster: Map<String, Crypto.Device>): Received {
+        val (from, p) = openPayload(item, roster)
+        val fromId = from.id
         return Received(
             key = "$fromId:${item.get("id")}", fromId = fromId, fromName = from.name, storedAt = item.getLong("storedAt"),
             kind = p.optString("kind", "otp"), code = p.getString("code"), sender = p.optString("sender"),
             smsFrom = p.optString("smsFrom"), body = p.optString("body"), receivedAt = p.optLong("receivedAt"),
         )
+    }
+
+    class ListPage(val items: List<JSONObject>, val more: Boolean)
+
+    /** Queued to-do list items with an id above [after], oldest first. */
+    fun listItems(after: Long): ListPage {
+        val j = relay.expect(relay.call("GET", h("items") + "?class=list&after=$after", token = me.token), 200).json()
+        val a = j.getJSONArray("items")
+        return ListPage((0 until a.length()).map { a.getJSONObject(it) }, j.optBoolean("more"))
+    }
+
+    /** Lets the relay drop this phone's list items up to [upTo]. */
+    fun ackList(upTo: Long) {
+        relay.expect(relay.call("POST", h("ack"), JSONObject().put("upTo", upTo), me.token), 204)
     }
 
     /** Items shared with this phone since [since] (the relay keeps them about 15 minutes). Bad items are dropped. */

@@ -28,6 +28,8 @@ the one phone that isn't in your hand.
 - **Two phones, both ways:** each phone sends its codes to the devices you switch on, and can share
   any code from the last two days by hand. *Get OTP* shows what was shared with you in the last few minutes
   and stays live for a few more.
+- **A shared to-do list.** Anyone in the household can add, tick, edit or delete items, on either phone
+  or the laptop. Edits made offline are sent when the device is back online.
 - **No accounts.** Devices pair by QR code and a 6-digit confirmation code, like Bluetooth.
 
 > Status: working and in daily use by its authors, not yet on any store. Android only (iOS doesn't let
@@ -60,9 +62,9 @@ private halves. A code is encrypted on the sending phone, separately for each re
 that started the household.
 
 **The relay can see:** household and device IDs, device names, when items were sent and how big they
-are, which device sent to which, and IP addresses.
+are, which device sent to which, whether an item is a code or a to-do list change, and IP addresses.
 
-**The relay can't:** read codes or SMS text, see which bank or app sent them, add a device that others
+**The relay can't:** read codes, SMS text or to-do items, see which bank or app sent them, add a device that others
 would trust, or forge an item from a household device.
 
 **Who can use your relay:** creating a household needs your `FOUNDING_SECRET` (a Worker secret), and

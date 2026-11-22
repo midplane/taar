@@ -7,6 +7,8 @@ import dev.midplane.taar.core.Live
 import dev.midplane.taar.core.Received
 import dev.midplane.taar.core.Keys
 import dev.midplane.taar.core.RelayException
+import dev.midplane.taar.core.Todo
+import dev.midplane.taar.core.TodoList
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -92,6 +94,53 @@ class RelayIntegrationTest {
         assertEquals("Second phone", mineGot[0].fromName)
         // And the second phone's inbox still has the delivery code for "Shared with me".
         assertTrue(other.inbox(0).any { it.code == "4821" })
+
+        other.remove(other.me.id)
+        mine.remove(mine.me.id)
+    }
+
+    /** To-do list items: queued as class "list", paged by id, merged, acked; the live socket flags them. */
+    @Test
+    fun listItemsQueueMergeAndAck() {
+        assumeTrue("set TAAR_RELAY to run", relay != null)
+        val mine = Household(Household.found(relay!!, "My phone", code))
+        val joining = Joining(relay)
+        val pending = mine.answerPairing(Crypto.parsePairingQr(joining.qr), "Second phone")
+        val offer = joining.poll()!!
+        mine.confirmPairing(pending)
+        val other = Household(joining.confirmed(offer)!!)
+
+        val listed = LinkedBlockingQueue<JSONObject>()
+        val live = Live(other, System.currentTimeMillis(), object : Live.Listener {
+            override fun onReady(items: List<Received>) {}
+            override fun onItem(item: Received) {}
+            override fun onListItem(item: JSONObject) { listed.put(item) }
+            override fun onClosed(code: Int) {}
+            override fun onFailure(error: Throwable) { error.printStackTrace() }
+        })
+        live.start()
+        Thread.sleep(1500)
+
+        val a = TodoList(mine.me.id)
+        val ops = Todo.opPayloads(a.add("Milk") + a.add("Bread"))
+        val to = mine.rosterMap().getValue(other.me.id)
+        ops.forEach { mine.send(to, it, "list") }
+
+        assertEquals("list", listed.poll(10, TimeUnit.SECONDS)!!.optString("class"))
+        live.stop()
+        assertTrue("codes inbox stays clean", other.inbox(0).isEmpty())
+
+        val b = TodoList(other.me.id)
+        val page = other.listItems(0)
+        assertEquals(1, page.items.size)
+        page.items.forEach { raw ->
+            val (from, p) = other.openPayload(raw, other.rosterMap())
+            assertTrue(b.apply(p.getJSONArray("items"), from.id))
+        }
+        assertEquals(listOf("Bread", "Milk"), b.visible().map { it.text })
+
+        other.ackList(page.items.last().getLong("id"))
+        assertTrue(other.listItems(0).items.isEmpty())
 
         other.remove(other.me.id)
         mine.remove(mine.me.id)

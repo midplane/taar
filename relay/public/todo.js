@@ -54,7 +54,10 @@ export function createTodo({ api, store, ctx, loadRoster }) {
   }
 
   function flush() {
-    flushing ??= (async () => {
+    if (flushing) return flushing;
+    // Cleared in .finally(), which always runs after this assignment (a body that finishes without
+    // awaiting would otherwise clear it first and leave a settled promise here for good).
+    flushing = (async () => {
       try {
         while (outbox.length) {
           const c = ctx();
@@ -82,11 +85,11 @@ export function createTodo({ api, store, ctx, loadRoster }) {
       } catch (e) {
         console.debug("[taar] list send will retry:", e.message);
         setTimeout(flush, 10_000);
-      } finally {
-        flushing = null;
-        renderStatus();
       }
-    })();
+    })().finally(() => {
+      flushing = null;
+      renderStatus();
+    });
     return flushing;
   }
 
@@ -132,7 +135,8 @@ export function createTodo({ api, store, ctx, loadRoster }) {
 
   /** Fetches everything queued, then asks for a snapshot if this browser is new or was away too long. */
   function pull() {
-    pulling ??= (async () => {
+    if (pulling) return pulling;
+    pulling = (async () => {
       try {
         const c = ctx();
         if (!c || !list) return;
@@ -154,10 +158,10 @@ export function createTodo({ api, store, ctx, loadRoster }) {
         flush();
       } catch (e) {
         console.debug("[taar] list pull failed:", e.message);
-      } finally {
-        pulling = null;
       }
-    })();
+    })().finally(() => {
+      pulling = null;
+    });
     return pulling;
   }
 

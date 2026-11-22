@@ -141,7 +141,7 @@ object Store {
         } catch (e: Exception) {
             // Unreadable vault: never crash-loop. Drop it and start as a fresh install.
             android.util.Log.e("Taar", "saved data unreadable, starting fresh: ${e.javaClass.simpleName}")
-            listOf("member", "recent", "received").forEach { Vault.delete(ctx, it) }
+            listOf("member", "recent", "received", "todo").forEach { Vault.delete(ctx, it) }
             prefs(ctx).edit { clear() }
             _member.value = null
             _recent.value = emptyList()
@@ -157,6 +157,7 @@ object Store {
             Vault.delete(ctx, "member")
             Vault.delete(ctx, "recent")
             Vault.delete(ctx, "received")
+            Vault.delete(ctx, "todo") // TodoSync.forget() is the caller's job (lock order)
             _recent.value = emptyList()
             _received.value = emptyList()
             prefs(ctx).edit { clear() }
@@ -215,6 +216,12 @@ object Store {
         Vault.write(ctx, "recent", JSONArray(list.map { it.toJson() }).toString())
         _recent.value = list
     }
+
+    /** The to-do list's saved state (TodoSync owns its format). An unreadable file reads as none. */
+    internal fun readTodo(ctx: Context): JSONObject? =
+        runCatching { Vault.read(ctx, "todo")?.let(::JSONObject) }.getOrNull()
+
+    internal fun writeTodo(ctx: Context, j: JSONObject) = Vault.write(ctx, "todo", j.toString())
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("taar", Context.MODE_PRIVATE)
 

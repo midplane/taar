@@ -16,6 +16,8 @@ class Live(private val h: Household, private val since: Long, private val listen
     interface Listener {
         fun onReady(items: List<Received>)
         fun onItem(item: Received)
+        /** A to-do list item (class "list"), still sealed: see TodoSync. */
+        fun onListItem(item: JSONObject) {}
         /** [code] 4001 = this phone was removed from the household. */
         fun onClosed(code: Int)
         fun onFailure(error: Throwable)
@@ -42,7 +44,10 @@ class Live(private val h: Household, private val since: Long, private val listen
                         val items = msg.optJSONArray("items")
                         listener.onReady((0 until (items?.length() ?: 0)).mapNotNull { open(items!!.getJSONObject(it)) })
                     }
-                    "item" -> open(msg.getJSONObject("item"))?.let(listener::onItem)
+                    "item" -> {
+                        val item = msg.getJSONObject("item")
+                        if (item.optString("class") == "list") listener.onListItem(item) else open(item)?.let(listener::onItem)
+                    }
                     "roster" -> runCatching { roster = h.rosterMap() }
                 }
             }

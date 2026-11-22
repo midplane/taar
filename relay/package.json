@@ -1,0 +1,32 @@
+{
+  "name": "taar-relay",
+  "version": "1.0.0",
+  "description": "Taar relay: a Cloudflare Worker that carries end-to-end encrypted one-time codes between a household's devices.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types",
+    "typecheck": "tsc",
+    "test": "node --test scripts/*.test.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "phone": "node scripts/phone.mjs",
+    "laptop": "node scripts/laptop.mjs",
+    "vectors": "node scripts/vectors.mjs"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "devDependencies": {
+    "qrcode-generator": "^2.0.4",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.166.0"
+  },
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/midplane/taar.git",
+    "directory": "relay"
+  }
+}

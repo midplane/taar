@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/midplane/taar/security/advisories/new
+    about: Report vulnerabilities privately. Never include real OTPs, tokens, keys, or SMS messages in an issue.

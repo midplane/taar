@@ -251,6 +251,6 @@ object Store {
         if (allowed.isEmpty()) return true
         val norm = normalizedSender.trim().uppercase()
         val raw = rawFrom.trim().uppercase()
-        return allowed.any { it == norm || raw.contains(it) }
+        return allowed.any { it == norm || it == raw }
     }
 }

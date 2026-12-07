@@ -154,6 +154,11 @@ class ShareWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
         val me = Store.member.value ?: return Result.failure()
         fun mark(status: String, detail: String) = Store.updateRecent(ctx, id) { it.copy(status = status, detail = detail) }
 
+        if (how == "rule" && !Store.shouldAutoShare(ctx, r.sender, r.smsFrom)) {
+            mark("kept", "Filtered (${r.sender})")
+            return Result.success()
+        }
+
         if (System.currentTimeMillis() - queuedAt > STALE_MS) {
             mark("expired", "Too old to share")
             return Result.success()

@@ -489,6 +489,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         TodoWorker.cancel(ctx)
         devices = emptyList()
         auto.clear()
+        autoSenders = emptyList()
         removed = false
         screen = Screen.Home
     }
@@ -500,6 +501,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             TodoWorker.cancel(ctx)
             devices = emptyList()
             auto.clear()
+            autoSenders = emptyList()
             removed = false
             screen = Screen.Home
         }

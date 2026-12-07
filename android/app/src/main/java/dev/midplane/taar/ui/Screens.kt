@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -374,6 +377,7 @@ private fun HomeScreen(vm: MainViewModel, resumes: Int, hasSms: () -> Boolean, o
     var askedOnce by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf<Recent?>(null) }
     var autoExpanded by remember { mutableStateOf(false) }
+    var senderInput by remember { mutableStateOf("") }
     LaunchedEffect(resumes) { granted = hasSms() }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         granted = hasSms()
@@ -435,9 +439,11 @@ private fun HomeScreen(vm: MainViewModel, resumes: Int, hasSms: () -> Boolean, o
             }
             item {
                 val autoOn = others.filter { vm.auto[it.id] == true }
+                val senderNote = vm.autoSenders.joinToString(", ")
                 val autoSummary = when {
                     others.isEmpty() -> "No other devices yet"
                     autoOn.isEmpty() -> "Off · tap to choose devices"
+                    senderNote.isNotEmpty() -> "${autoOn.joinToString(", ") { it.name }} · $senderNote"
                     else -> autoOn.joinToString(", ") { it.name }
                 }
                 Panel {
@@ -480,6 +486,53 @@ private fun HomeScreen(vm: MainViewModel, resumes: Int, hasSms: () -> Boolean, o
                                         Muted(if (d.kind == "phone") "Phone" else "Laptop", small = true)
                                     }
                                     Switch(checked = vm.auto[d.id] ?: false, onCheckedChange = { vm.setAutoTo(d.id, it) })
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(
+                                    value = senderInput,
+                                    onValueChange = { senderInput = it },
+                                    label = { Text("Add sender (blank = all)") },
+                                    placeholder = { Text("e.g. HDFCBK") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        vm.addAutoSenders(senderInput)
+                                        senderInput = ""
+                                    },
+                                    enabled = senderInput.isNotBlank(),
+                                ) { Text("Add") }
+                            }
+                            if (vm.autoSenders.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    vm.autoSenders.forEach { s ->
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                            ) {
+                                                Text(s, style = MaterialTheme.typography.labelLarge)
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(
+                                                    Icons.Filled.Close,
+                                                    contentDescription = "Remove $s",
+                                                    modifier = Modifier.size(16.dp).clickable { vm.removeAutoSender(s) },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

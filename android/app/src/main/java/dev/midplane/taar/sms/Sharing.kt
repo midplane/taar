@@ -65,6 +65,10 @@ object Sharing {
             receivedAt = sentAt, status = "sending",
         )
         if (!Store.addRecent(ctx, r)) return // already seen
+        if (!Store.shouldAutoShare(ctx, d.sender, from)) {
+            Store.updateRecent(ctx, r.id) { it.copy(status = "kept", detail = "Filtered (${d.sender})") }
+            return
+        }
         // Send straight away: Android lets an app that just received an SMS use the network briefly,
         // even when the phone is idle. If that fails, the background job retries.
         if (!sendNow(ctx, r)) enqueue(ctx, r.id, how = "rule", to = null)

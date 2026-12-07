@@ -5,8 +5,10 @@ The phone app, the same on both phones:
 - **Start or join a household.** The first phone starts it (with the relay's founding code); other
   phones join by showing a QR code that a phone already in the household scans.
 - **Send.** Spots OTPs in incoming SMS, encrypts them on the phone and sends them to the devices whose
-  auto-share switch is on (on by default for the first phone, off for phones that join). Any code from
-  the last 2 days of the SMS inbox can also be shared by hand, to the devices you pick.
+  auto-share switch is on (on by default for the first phone, off for phones that join). An optional
+  sender filter under *Auto-share* limits automatic forwarding to listed senders; other codes stay
+  local for manual sharing. Any code from the last 2 days of the SMS inbox can also be shared by hand,
+  to the devices you pick.
 - **Get OTP.** Shows codes shared with this phone in the last 5 minutes and stays live (WebSocket) for 5 more.
   Codes shared with this phone also show under *Shared with me*.
 

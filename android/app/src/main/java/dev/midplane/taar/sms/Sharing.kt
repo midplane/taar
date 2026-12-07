@@ -155,7 +155,7 @@ class ShareWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
         fun mark(status: String, detail: String) = Store.updateRecent(ctx, id) { it.copy(status = status, detail = detail) }
 
         if (how == "rule" && !Store.shouldAutoShare(ctx, r.sender, r.smsFrom)) {
-            mark("kept", "Filtered (${r.sender})")
+            mark("kept", "Retry stopped (filtered ${r.sender})")
             return Result.success()
         }
 

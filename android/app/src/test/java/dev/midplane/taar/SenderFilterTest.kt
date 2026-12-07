@@ -16,6 +16,8 @@ class SenderFilterTest {
     fun matchesNormalizedOrRawSender() {
         assertTrue(Store.matchesSenderFilter("hdfcbk", "HDFCBK", "AX-HDFCBK-S"))
         assertTrue(Store.matchesSenderFilter("ICICIB, HDFCBK", "HDFCBK", "VM-HDFCBK"))
+        assertTrue(Store.matchesSenderFilter("VM-HDFCBK", "HDFCBK", "VM-HDFCBK"))
+        assertTrue(Store.matchesSenderFilter("ACME BANK, HDFCBK", "ACME BANK", "ACME BANK"))
         assertFalse(Store.matchesSenderFilter("HDFCBK", "HDFCBK2", "AX-HDFCBK2-S"))
         assertFalse(Store.matchesSenderFilter("HDFCBK", "SWIGGY", "VM-SWIGGY-S"))
     }

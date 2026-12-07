@@ -241,7 +241,7 @@ object Store {
     fun setAutoSenders(ctx: Context, raw: String) = prefs(ctx).edit { putString("auto.senders", raw) }
 
     fun parseSenders(raw: String): List<String> =
-        raw.split(Regex("[,;\\s]+")).map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct()
+        raw.split(Regex("[,;\\n]+")).map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct()
 
     fun shouldAutoShare(ctx: Context, normalizedSender: String, rawFrom: String): Boolean =
         matchesSenderFilter(autoSenders(ctx), normalizedSender, rawFrom)

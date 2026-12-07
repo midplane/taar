@@ -235,4 +235,22 @@ object Store {
     }
 
     fun setAutoTo(ctx: Context, deviceId: String, on: Boolean) = prefs(ctx).edit { putBoolean("auto.$deviceId", on) }
+
+    fun autoSenders(ctx: Context): String = prefs(ctx).getString("auto.senders", "") ?: ""
+
+    fun setAutoSenders(ctx: Context, raw: String) = prefs(ctx).edit { putString("auto.senders", raw) }
+
+    fun parseSenders(raw: String): List<String> =
+        raw.split(Regex("[,;\\n]+")).map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct()
+
+    fun shouldAutoShare(ctx: Context, normalizedSender: String, rawFrom: String): Boolean =
+        matchesSenderFilter(autoSenders(ctx), normalizedSender, rawFrom)
+
+    internal fun matchesSenderFilter(filterRaw: String, normalizedSender: String, rawFrom: String): Boolean {
+        val allowed = parseSenders(filterRaw)
+        if (allowed.isEmpty()) return true
+        val norm = normalizedSender.trim().uppercase()
+        val raw = rawFrom.trim().uppercase()
+        return allowed.any { it == norm || it == raw }
+    }
 }

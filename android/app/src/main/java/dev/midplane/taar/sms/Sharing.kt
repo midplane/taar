@@ -65,6 +65,10 @@ object Sharing {
             receivedAt = sentAt, status = "sending",
         )
         if (!Store.addRecent(ctx, r)) return // already seen
+        if (!Store.shouldAutoShare(ctx, d.sender, from)) {
+            Store.updateRecent(ctx, r.id) { it.copy(status = "kept", detail = "Filtered (${d.sender})") }
+            return
+        }
         // Send straight away: Android lets an app that just received an SMS use the network briefly,
         // even when the phone is idle. If that fails, the background job retries.
         if (!sendNow(ctx, r)) enqueue(ctx, r.id, how = "rule", to = null)
@@ -149,6 +153,11 @@ class ShareWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
         val r = Store.findRecent(ctx, id) ?: return Result.success()
         val me = Store.member.value ?: return Result.failure()
         fun mark(status: String, detail: String) = Store.updateRecent(ctx, id) { it.copy(status = status, detail = detail) }
+
+        if (how == "rule" && !Store.shouldAutoShare(ctx, r.sender, r.smsFrom)) {
+            mark("stopped", "Retry stopped (filtered ${r.sender})")
+            return Result.success()
+        }
 
         if (System.currentTimeMillis() - queuedAt > STALE_MS) {
             mark("expired", "Too old to share")

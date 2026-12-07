@@ -75,6 +75,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var fresh by mutableStateOf<Set<String>>(emptySet())
     /** Per-device auto-share switches, mirrored from Store so the UI recomposes. */
     val auto = mutableStateMapOf<String, Boolean>()
+    /** Sender allowlist for auto-share (empty = allow all). */
+    var autoSenders by mutableStateOf<List<String>>(emptyList())
+        private set
 
     private var joinJob: Job? = null
     private var liveJob: Job? = null
@@ -85,6 +88,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch(Dispatchers.IO) {
             Store.load(ctx)
+            autoSenders = Store.parseSenders(Store.autoSenders(ctx))
             if (Store.startedFresh) message = "Taar couldn't read its saved data, so this phone needs setting up again."
             TodoSync.load(ctx)
             if (Store.member.value != null) TodoWorker.schedule(ctx)
@@ -211,6 +215,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setAutoTo(deviceId: String, on: Boolean) {
         auto[deviceId] = on
         Store.setAutoTo(ctx, deviceId, on)
+    }
+
+    fun addAutoSenders(raw: String) {
+        val added = Store.parseSenders(raw)
+        if (added.isEmpty()) return
+        val next = (autoSenders + added).distinct()
+        autoSenders = next
+        Store.setAutoSenders(ctx, next.joinToString(", "))
+    }
+
+    fun removeAutoSender(sender: String) {
+        val next = autoSenders.filterNot { it == sender }
+        autoSenders = next
+        Store.setAutoSenders(ctx, next.joinToString(", "))
     }
 
     fun shareTo(r: Recent, ids: Set<String>) {
@@ -471,6 +489,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         TodoWorker.cancel(ctx)
         devices = emptyList()
         auto.clear()
+        autoSenders = emptyList()
         removed = false
         screen = Screen.Home
     }
@@ -482,6 +501,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             TodoWorker.cancel(ctx)
             devices = emptyList()
             auto.clear()
+            autoSenders = emptyList()
             removed = false
             screen = Screen.Home
         }
